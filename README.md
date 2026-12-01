@@ -128,9 +128,15 @@ git tag v1.0.2 && git push origin v1.0.2
 
 Pushing any new `v*` tag is the whole release: the workflow rebuilds both
 `ForceKill.exe` and the installer, then creates or updates the GitHub Release for
-that tag with both files attached. Bump `AppVersion` in `installer/ForceKill.iss`
-and the version in `CMakeLists.txt` before tagging, so the installer asset is
-named after the new version.
+that tag with both files attached. Bump the version in all four places before
+tagging, so the installer asset is named after the new version and the exe's file
+properties match it:
+
+- `AppVersion` in `installer/ForceKill.iss`
+- `project(ForceKill VERSION ...)` in `CMakeLists.txt`
+- `FILEVERSION`, `PRODUCTVERSION`, `FileVersion` and `ProductVersion` in
+  `src/resource.rc`
+- `version` in the `assemblyIdentity` of `src/forcekill.manifest`
 
 The `installer-smoke` job goes further than compiling: it builds the installer,
 then runs `tools/test-installer.ps1`, which silently installs and uninstalls it
