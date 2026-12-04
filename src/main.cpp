@@ -9,8 +9,10 @@
 #include "killer.h"
 #include "log.h"
 #include "resource.h"
+#include "self_test.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "text.h"
 #include "tray.h"
 
 namespace {
@@ -26,6 +28,9 @@ HANDLE g_instanceMutex = nullptr;
 UINT g_taskbarCreatedMessage = 0;
 bool g_hotkeyRegistered = false;
 bool g_paused = false;
+
+// Last kill that was not started again, for the tray's "Reopen last killed".
+KillOutcome g_lastKilled;
 
 bool IsElevated() {
     HANDLE token = nullptr;
@@ -137,6 +142,25 @@ void ToggleReopen() {
                   NIIF_INFO);
 }
 
+void ReopenLastKilled() {
+    if (g_lastKilled.target.path.empty())
+        return;
+
+    DWORD errorCode = ERROR_SUCCESS;
+    if (RelaunchProcess(g_lastKilled.target, &errorCode)) {
+        tray::Balloon(g_window, L"ForceKill", L"Started " + g_lastKilled.name + L" again.", NIIF_INFO);
+        // Forgetting it stops a second press from starting a duplicate copy; a
+        // failure keeps it, so the same app can be tried again.
+        g_lastKilled = KillOutcome();
+        return;
+    }
+
+    tray::Balloon(g_window, L"Nothing reopened",
+                  L"Starting " + g_lastKilled.name + L" again failed (error " +
+                      std::to_wstring(errorCode) + L").",
+                  NIIF_WARNING);
+}
+
 void RestartElevated() {
     const std::wstring path = ExecutablePath();
     if (path.empty())
@@ -153,8 +177,22 @@ void RestartElevated() {
 
 void HandleKill() {
     const KillOutcome outcome = KillForegroundWindow(g_settings.protectedApps, g_settings.reopenAfterKill);
-    applog::Write(L"Kill: ok=%ls pid=%lu %ls", outcome.ok ? L"yes" : L"no", static_cast<unsigned long>(outcome.pid),
-               outcome.message.c_str());
+    // Logged with the kill so a reopen that quietly fell back to the exe can be
+    // told apart from one where nothing was captured; RelaunchProcess logs what
+    // it actually started.
+    const std::wstring commandLine = outcome.target.commandLine.empty()
+                                         ? L"(none)"
+                                         : L"\"" + text::Truncate(outcome.target.commandLine, 200) + L"\"";
+    const std::wstring directory =
+        outcome.target.workingDirectory.empty() ? L"(none)" : outcome.target.workingDirectory;
+    applog::Write(L"Kill: ok=%ls pid=%lu reopened=%ls cmd=%ls dir=%ls %ls", outcome.ok ? L"yes" : L"no",
+                  static_cast<unsigned long>(outcome.pid), outcome.reopened ? L"yes" : L"no",
+                  commandLine.c_str(), directory.c_str(), outcome.message.c_str());
+    // Remembered unless the kill already started it again: the menu item is the
+    // undo for a mis-kill or for a kill made with reopening switched off, and a
+    // kill it could not reopen stays there to be retried.
+    if (outcome.ok && !outcome.reopened)
+        g_lastKilled = outcome;
     tray::Balloon(g_window, outcome.ok ? L"ForceKill" : L"Nothing killed", outcome.message,
                   outcome.ok ? NIIF_INFO : NIIF_WARNING);
 }
@@ -176,6 +214,9 @@ void HandleCommand(HWND hwnd, UINT id) {
         case tray::kMenuReopen:
             ToggleReopen();
             break;
+        case tray::kMenuReopenLast:
+            ReopenLastKilled();
+            break;
         case tray::kMenuElevate:
             RestartElevated();
             break;
@@ -194,7 +235,8 @@ void HandleTrayEvent(HWND hwnd, UINT event) {
             break;
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
-            tray::ShowMenu(hwnd, g_paused, autostart::IsEnabled(), g_settings.reopenAfterKill, IsElevated(),
+            tray::ShowMenu(hwnd, g_paused, autostart::IsEnabled(), g_settings.reopenAfterKill,
+                           !g_lastKilled.target.path.empty(), IsElevated(),
                            hotkey::Describe(g_settings));
             break;
         default:
@@ -285,6 +327,14 @@ int Shutdown(int code) {
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     applog::Init();
     applog::Write(L"ForceKill starting (elevated=%ls).", IsElevated() ? L"yes" : L"no");
+
+    // --self-test runs headless and before the single-instance lock, so it also
+    // works while the tray icon is up.
+    if (wcsstr(GetCommandLineW(), L"--self-test") != nullptr) {
+        const int result = RunSelfTest();
+        applog::Close();
+        return result;
+    }
 
     if (!AcquireInstance()) {
         if (const HWND existing = FindWindowW(kWindowClass, nullptr))

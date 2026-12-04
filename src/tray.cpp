@@ -88,8 +88,8 @@ void tray::Balloon(HWND owner, const std::wstring& title, const std::wstring& te
     Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
-void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenEnabled, bool elevated,
-                    const std::wstring& hotkeyLabel) {
+void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenEnabled, bool canReopenLast,
+                    bool elevated, const std::wstring& hotkeyLabel) {
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
@@ -104,6 +104,8 @@ void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenE
                 L"Start with Windows");
     AppendMenuW(menu, MF_STRING | (reopenEnabled ? MF_CHECKED : MF_UNCHECKED), kMenuReopen,
                 L"Start apps again after killing them");
+    AppendMenuW(menu, MF_STRING | (canReopenLast ? 0 : MF_GRAYED), kMenuReopenLast,
+                L"Reopen last killed");
     AppendMenuW(menu, MF_STRING | (elevated ? MF_GRAYED : 0), kMenuElevate, L"Restart as administrator");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
