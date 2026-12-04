@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "log.h"
+#include "process_info.h"
 #include "text.h"
 
 namespace {
@@ -149,25 +150,21 @@ std::wstring DirectoryOf(const std::wstring& path) {
     return position == std::wstring::npos ? std::wstring() : path.substr(0, position);
 }
 
-// Starts the terminated executable again in its own folder. The original
-// command line is not available here, so the program reopens with no arguments -
-// enough for an app that hangs to come back the way a double-click would.
-bool ReopenProcess(const std::wstring& path, DWORD* errorCode) {
-    if (path.empty()) {
-        *errorCode = ERROR_FILE_NOT_FOUND;
-        return false;
-    }
-
-    const std::wstring directory = DirectoryOf(path);
-    std::wstring commandLine = L"\"" + path + L"\"";
+// One launch attempt loop: starts the executable with the given command line in
+// the given directory, retrying while the dying image still holds its own file.
+// The command line is rebuilt here because CreateProcessW may write to it.
+bool Launch(const std::wstring& path, const std::wstring& commandLine, const std::wstring& directory,
+            DWORD* errorCode) {
+    std::wstring arguments = commandLine.empty() ? L"\"" + path + L"\"" : commandLine;
 
     for (int attempt = 0;; ++attempt) {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION info{};
 
-        const BOOL created = CreateProcessW(path.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                                            directory.empty() ? nullptr : directory.c_str(), &startup, &info);
+        const BOOL created = CreateProcessW(path.c_str(), arguments.data(), nullptr, nullptr, FALSE, 0,
+                                            nullptr, directory.empty() ? nullptr : directory.c_str(),
+                                            &startup, &info);
         if (created) {
             CloseHandle(info.hThread);
             CloseHandle(info.hProcess);
@@ -182,6 +179,26 @@ bool ReopenProcess(const std::wstring& path, DWORD* errorCode) {
             return false;
         Sleep(50);
     }
+}
+
+// One line per relaunch, showing the captured values next to what was actually
+// used, so a fallback that quietly drops the command line or the folder is
+// visible in the log instead of only on screen for a moment.
+void LogRelaunch(const KilledProcess& target, const std::wstring& usedDirectory, bool launched,
+                 DWORD errorCode) {
+    const std::wstring arguments = target.commandLine.empty()
+                                       ? L"(none)"
+                                       : L"\"" + text::Truncate(target.commandLine, 200) + L"\"";
+    const wchar_t* directorySource =
+        target.workingDirectory.empty()
+            ? L"no working directory captured"
+            : (usedDirectory == target.workingDirectory ? L"captured working directory"
+                                                        : L"captured directory gone, used the exe's folder");
+    const std::wstring result =
+        launched ? L"started" : L"failed (error " + std::to_wstring(errorCode) + L")";
+    applog::Write(L"Reopen: exe=%ls args=%ls dir=%ls (%ls) %ls", target.path.c_str(), arguments.c_str(),
+                  usedDirectory.empty() ? L"(none)" : usedDirectory.c_str(), directorySource,
+                  result.c_str());
 }
 
 bool TerminatePid(DWORD pid, DWORD* errorCode) {
@@ -200,6 +217,30 @@ bool TerminatePid(DWORD pid, DWORD* errorCode) {
 }
 
 }  // namespace
+
+bool RelaunchProcess(const KilledProcess& target, DWORD* errorCode) {
+    if (target.path.empty()) {
+        *errorCode = ERROR_FILE_NOT_FOUND;
+        LogRelaunch(target, std::wstring(), false, *errorCode);
+        return false;
+    }
+
+    const std::wstring exeDirectory = DirectoryOf(target.path);
+    std::wstring directory = target.workingDirectory.empty() ? exeDirectory : target.workingDirectory;
+
+    bool launched = Launch(target.path, target.commandLine, directory, errorCode);
+
+    // The folder the app was started in may be gone by now. That should not stop
+    // it from coming back, so retry once from the exe's own folder with the same
+    // command line - which is what the plain relaunch would have done.
+    if (!launched && *errorCode == ERROR_DIRECTORY && directory != exeDirectory) {
+        directory = exeDirectory;
+        launched = Launch(target.path, target.commandLine, directory, errorCode);
+    }
+
+    LogRelaunch(target, directory, launched, *errorCode);
+    return launched;
+}
 
 KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps, bool reopenAfterKill) {
     KillOutcome outcome;
@@ -249,6 +290,16 @@ KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
         }
     }
 
+    // Read what the app needs to come back the way it was while it is still
+    // alive: once it is terminated, its PEB is gone. Captured even when
+    // reopening is switched off, so the tray can still start it again later.
+    KilledProcess killed;
+    if (havePath) {
+        killed.path = processPath;
+        killed.commandLine = process_info::CommandLine(pid);
+        killed.workingDirectory = process_info::WorkingDirectory(pid);
+    }
+
     for (DWORD child : Descendants(pid))
         TerminatePid(child, nullptr);
 
@@ -268,11 +319,14 @@ KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
 
     outcome.ok = true;
     outcome.message = L"Terminated " + outcome.name + L" (PID " + std::to_wstring(pid) + L").";
+    outcome.target = killed;
 
     if (reopenAfterKill) {
         DWORD reopenError = ERROR_FILE_NOT_FOUND;
-        if (havePath && ReopenProcess(processPath, &reopenError)) {
-            outcome.message += L" Reopened it.";
+        if (RelaunchProcess(killed, &reopenError)) {
+            outcome.reopened = true;
+            outcome.message += killed.commandLine.empty() ? L" Reopened it."
+                                                         : L" Reopened it with its original command line.";
         } else {
             outcome.message += L" Reopening it failed (error " + std::to_wstring(reopenError) + L").";
         }
