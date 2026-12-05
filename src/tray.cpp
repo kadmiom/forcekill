@@ -2,6 +2,9 @@
 
 #include <shellapi.h>
 #include <windows.h>
+// StringCchCopyW: bounded copies into the fixed-size fixed-width text fields of
+// NOTIFYICONDATAW, always null-terminated and silent about truncation.
+#include <strsafe.h>
 
 #include <string>
 
@@ -31,8 +34,7 @@ std::wstring TipText(const std::wstring& hotkeyLabel, bool paused) {
 }
 
 void FillTip(NOTIFYICONDATAW* data, const std::wstring& text) {
-    wcsncpy(data->szTip, text.c_str(), ARRAYSIZE(data->szTip) - 1);
-    data->szTip[ARRAYSIZE(data->szTip) - 1] = L'\0';
+    StringCchCopyW(data->szTip, ARRAYSIZE(data->szTip), text.c_str());
 }
 
 }  // namespace
@@ -81,10 +83,8 @@ void tray::Balloon(HWND owner, const std::wstring& title, const std::wstring& te
     data.uID = 1;
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = flags;
-    wcsncpy(data.szInfoTitle, text::Truncate(title, 60).c_str(), ARRAYSIZE(data.szInfoTitle) - 1);
-    data.szInfoTitle[ARRAYSIZE(data.szInfoTitle) - 1] = L'\0';
-    wcsncpy(data.szInfo, text::Truncate(text, 250).c_str(), ARRAYSIZE(data.szInfo) - 1);
-    data.szInfo[ARRAYSIZE(data.szInfo) - 1] = L'\0';
+    StringCchCopyW(data.szInfoTitle, ARRAYSIZE(data.szInfoTitle), text::Truncate(title, 60).c_str());
+    StringCchCopyW(data.szInfo, ARRAYSIZE(data.szInfo), text::Truncate(text, 250).c_str());
     Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
