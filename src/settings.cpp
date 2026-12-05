@@ -30,6 +30,26 @@ void WriteInt(const std::wstring& path, const wchar_t* section, const wchar_t* k
     WritePrivateProfileStringW(section, key, value ? L"1" : L"0", path.c_str());
 }
 
+std::wstring JoinList(const std::vector<std::wstring>& values) {
+    std::wstring joined;
+    for (size_t i = 0; i < values.size(); ++i) {
+        if (i > 0)
+            joined += L';';
+        joined += values[i];
+    }
+    return joined;
+}
+
+std::vector<std::wstring> SplitList(const std::wstring& value) {
+    std::vector<std::wstring> values;
+    for (const std::wstring& raw : text::Split(value, L';')) {
+        const std::wstring entry = text::Trim(raw);
+        if (!entry.empty())
+            values.push_back(entry);
+    }
+    return values;
+}
+
 }  // namespace
 
 std::wstring settings::Directory() {
@@ -85,14 +105,10 @@ Settings settings::Load() {
     value.reopenAfterKill = ReadInt(path, L"behavior", L"reopen", 0) != 0;
 
     const std::wstring apps = ReadString(path, L"safety", L"protected", std::wstring());
-    if (!apps.empty()) {
-        value.protectedApps.clear();
-        for (const std::wstring& raw : text::Split(apps, L';')) {
-            const std::wstring entry = text::Trim(raw);
-            if (!entry.empty())
-                value.protectedApps.push_back(entry);
-        }
-    }
+    if (!apps.empty())
+        value.protectedApps = SplitList(apps);
+
+    value.noReopenApps = SplitList(ReadString(path, L"behavior", L"noreopen", std::wstring()));
 
     return value;
 }
@@ -108,13 +124,8 @@ bool settings::Save(const Settings& value) {
     WriteInt(path, L"hotkey", L"win", value.win ? 1 : 0);
     WritePrivateProfileStringW(L"hotkey", L"key", hotkey::VirtualKeyToName(value.vk).c_str(), path.c_str());
 
-    std::wstring joined;
-    for (size_t i = 0; i < value.protectedApps.size(); ++i) {
-        if (i > 0)
-            joined += L';';
-        joined += value.protectedApps[i];
-    }
-    WritePrivateProfileStringW(L"safety", L"protected", joined.c_str(), path.c_str());
+    WritePrivateProfileStringW(L"safety", L"protected", JoinList(value.protectedApps).c_str(), path.c_str());
+    WritePrivateProfileStringW(L"behavior", L"noreopen", JoinList(value.noReopenApps).c_str(), path.c_str());
 
     WriteInt(path, L"behavior", L"reopen", value.reopenAfterKill ? 1 : 0);
     return true;
