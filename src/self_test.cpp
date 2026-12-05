@@ -61,6 +61,18 @@ std::wstring Shown(const std::wstring& value) {
     return value.empty() ? std::wstring(L"(empty)") : value;
 }
 
+// Windows stores a process's current directory with a trailing separator, so a
+// child started in "...\ForceKillSelfTest-1234" reads back as
+// "...\ForceKillSelfTest-1234\". The comparison drops that separator and only
+// that, so a drive root keeps its single backslash and a different folder still
+// fails.
+std::wstring FolderForComparison(const std::wstring& path) {
+    std::wstring trimmed = path;
+    while (trimmed.size() > 3 && (trimmed.back() == L'\\' || trimmed.back() == L'/'))
+        trimmed.pop_back();
+    return text::ToLower(trimmed);
+}
+
 }  // namespace
 
 int RunSelfTest() {
@@ -124,7 +136,7 @@ int RunSelfTest() {
                       std::wstring::npos,
                   L"the command line contains " + argumentsMarker);
             Check(!capturedDirectory.empty(), L"the working directory came back");
-            Check(text::ToLower(capturedDirectory) == text::ToLower(folder),
+            Check(FolderForComparison(capturedDirectory) == FolderForComparison(folder),
                   L"the working directory is " + folder);
         }
 
