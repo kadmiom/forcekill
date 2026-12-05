@@ -2,6 +2,9 @@
 
 #include <shellapi.h>
 #include <windows.h>
+// StringCchCopyW: bounded copies into the fixed-size fixed-width text fields of
+// NOTIFYICONDATAW, always null-terminated and silent about truncation.
+#include <strsafe.h>
 
 #include <string>
 
@@ -31,8 +34,7 @@ std::wstring TipText(const std::wstring& hotkeyLabel, bool paused) {
 }
 
 void FillTip(NOTIFYICONDATAW* data, const std::wstring& text) {
-    wcsncpy(data->szTip, text.c_str(), ARRAYSIZE(data->szTip) - 1);
-    data->szTip[ARRAYSIZE(data->szTip) - 1] = L'\0';
+    StringCchCopyW(data->szTip, ARRAYSIZE(data->szTip), text.c_str());
 }
 
 }  // namespace
@@ -81,15 +83,13 @@ void tray::Balloon(HWND owner, const std::wstring& title, const std::wstring& te
     data.uID = 1;
     data.uFlags = NIF_INFO;
     data.dwInfoFlags = flags;
-    wcsncpy(data.szInfoTitle, text::Truncate(title, 60).c_str(), ARRAYSIZE(data.szInfoTitle) - 1);
-    data.szInfoTitle[ARRAYSIZE(data.szInfoTitle) - 1] = L'\0';
-    wcsncpy(data.szInfo, text::Truncate(text, 250).c_str(), ARRAYSIZE(data.szInfo) - 1);
-    data.szInfo[ARRAYSIZE(data.szInfo) - 1] = L'\0';
+    StringCchCopyW(data.szInfoTitle, ARRAYSIZE(data.szInfoTitle), text::Truncate(title, 60).c_str());
+    StringCchCopyW(data.szInfo, ARRAYSIZE(data.szInfo), text::Truncate(text, 250).c_str());
     Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
-void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenEnabled, bool elevated,
-                    const std::wstring& hotkeyLabel) {
+void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenEnabled, bool canReopenLast,
+                    bool elevated, const std::wstring& hotkeyLabel) {
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
@@ -104,6 +104,8 @@ void tray::ShowMenu(HWND owner, bool paused, bool autostartEnabled, bool reopenE
                 L"Start with Windows");
     AppendMenuW(menu, MF_STRING | (reopenEnabled ? MF_CHECKED : MF_UNCHECKED), kMenuReopen,
                 L"Start apps again after killing them");
+    AppendMenuW(menu, MF_STRING | (canReopenLast ? 0 : MF_GRAYED), kMenuReopenLast,
+                L"Reopen last killed");
     AppendMenuW(menu, MF_STRING | (elevated ? MF_GRAYED : 0), kMenuElevate, L"Restart as administrator");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");

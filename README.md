@@ -44,9 +44,25 @@ them.
 - Child processes of the target are terminated too.
 - Optional **Start the app again right after killing it**, ticked in Settings or
   as **Start apps again after killing them** in the tray menu: the terminated
-  program is launched again in its own folder, without the arguments it was
-  originally started with. Useful for an app you want restarted rather than
-  left closed.
+  program is launched again with the command line and working directory it had,
+  so a browser, editor or terminal opened on a folder, file or profile comes
+  back the same way. When those cannot be read - a process running as another
+  user or at a higher integrity level, for instance - it falls back to starting
+  the exe with no arguments in its own folder. The app is also handed the
+  foreground right to raise its own window, so it does not come back behind
+  whatever is already on screen. Useful for an app you want restarted rather
+  than left closed.
+- **Never reopen these apps**: a second list in Settings for apps the automatic
+  reopen should leave closed - a game that should start fresh, or a browser you
+  would rather bring back by hand. The tray's **Reopen last killed** still
+  starts one of them, because that is a deliberate choice rather than the
+  setting at work.
+- **Reopen last killed** in the tray menu: starts the last terminated app again
+  from the command line and working directory it had, as an undo for a kill you
+  did not mean or one made while reopening was switched off. It is greyed out
+  until something has been killed, disappears once the kill already reopened the
+  app itself, and is used up when the app is back, so pressing it again cannot
+  start a duplicate copy. A kill it failed to reopen stays there to be retried.
 - Optional **Start with Windows** toggle in the tray menu: writes the per-user
   Run key for the running exe, so the standalone binary autostarts without the
   installer. The menu item is checked while that entry is active.
@@ -74,9 +90,13 @@ These are always enforced, regardless of settings:
 2. Press **Ctrl+Alt+F4** to kill the active window's process.
 3. Right-click the tray icon for Settings, the protected-apps list, the log
    file, pause, **Start with Windows**, **Start apps again after killing
-   them**, restart-as-admin and exit. Double-click opens Settings.
+   them**, **Reopen last killed**, restart-as-admin and exit. Double-click opens
+   Settings.
 
-The log is `%LOCALAPPDATA%\ForceKill\forcekill.log` (rotated at 1 MB).
+The log is `%LOCALAPPDATA%\ForceKill\forcekill.log` (rotated at 1 MB). Each kill
+records the command line and working directory it captured, and every relaunch
+records which of them it actually used, so an app that came back the plain way
+can be explained from the log rather than guessed at.
 
 ## Building
 
@@ -123,6 +143,18 @@ Push a tag to publish:
 ```sh
 git tag v1.0.2 && git push origin v1.0.2
 ```
+
+The `windows-x64` job also runs `ForceKill.exe --self-test` straight after the
+build, because compiling proves nothing about whether the reopen capture works:
+a command line or working directory that reads back empty falls back to the
+plain exe start with no error at all. The self-test starts a child with known
+arguments in a temporary folder, reads the command line and working directory
+back through the same `process_info` code a reopen uses, writes `pass`/`FAIL`
+lines to the log and exits non-zero if any check fails, which fails the job.
+Run it by hand on Windows with `ForceKill.exe --self-test`; the lines go to
+`%LOCALAPPDATA%\ForceKill\forcekill.log`, and to the console too when it is
+started from one. It works with the tray icon up, since it runs before the
+single-instance check.
 
 #### Releasing
 

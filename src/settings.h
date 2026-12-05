@@ -12,6 +12,9 @@ struct Settings {
     bool shift = false;
     bool win = false;
     std::vector<std::wstring> protectedApps;
+    // Apps the automatic reopen leaves closed; the tray's explicit "Reopen last
+    // killed" still starts them again.
+    std::vector<std::wstring> noReopenApps;
     bool reopenAfterKill = false;
 };
 

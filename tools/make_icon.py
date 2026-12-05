@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Generate src/forcekill.ico: rounded red tile with a white X.
+"""Generate src/forcekill.ico: a red gradient tile with a white power glyph.
 
-Pure standard library so the icon stays reproducible without Pillow.
+Pure standard library so the icon stays reproducible without Pillow: shapes are
+sampled 4x4 per pixel and alpha comes from the tile's coverage, which is what
+keeps the small tray sizes from turning into a blob.
 """
 
 import math
 import struct
 from pathlib import Path
 
-SIZES = (16, 24, 32, 48, 64, 128, 256)
+SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
 SUPERSAMPLE = 4
-BACKGROUND = (0xE5, 0x48, 0x4D)
-FOREGROUND = (0xFF, 0xFF, 0xFF)
+TOP = (0xF6, 0x62, 0x4B)
+BOTTOM = (0xA3, 0x14, 0x21)
+GLYPH = (0xFF, 0xFF, 0xFF)
 
 
 def inside_rounded_rect(x, y, width, height, radius):
@@ -31,20 +34,36 @@ def distance_to_segment(px, py, ax, ay, bx, by):
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
+def inside_glyph(px, py, size):
+    """The power symbol: an open ring plus the bar that breaks it at the top."""
+    cx, cy = size / 2.0, size * 0.545
+    radius = size * 0.235
+    half_stroke = max(0.5, size * 0.062) / 2.0
+    gap = 0.62  # radians either side of straight up
+
+    dx, dy = px - cx, py - cy
+    if abs(math.hypot(dx, dy) - radius) <= half_stroke:
+        angle = math.atan2(dx, -dy)
+        if abs(angle) >= gap:
+            return True
+
+    bar_top = cy - radius * 1.34
+    bar_bottom = cy - radius * 0.12
+    return distance_to_segment(px, py, cx, bar_top, cx, bar_bottom) <= half_stroke
+
+
 def render_pixels(size):
-    radius = size * 0.22
-    stroke = max(1.0, size * 0.085)
-    pad = size * 0.29
-    ax, ay = pad, pad
-    bx, by = size - pad, size - pad
+    radius = size * 0.235
     samples = SUPERSAMPLE * SUPERSAMPLE
 
     rows = []
     for y in range(size):
         row = bytearray()
+        mix = (y + 0.5) / size
+        base = tuple(top + (bottom - top) * mix for top, bottom in zip(TOP, BOTTOM))
         for x in range(size):
             inside = 0
-            stroke_hits = 0
+            glyph_hits = 0
             for sy in range(SUPERSAMPLE):
                 for sx in range(SUPERSAMPLE):
                     px = x + (sx + 0.5) / SUPERSAMPLE
@@ -52,17 +71,15 @@ def render_pixels(size):
                     if not inside_rounded_rect(px, py, size, size, radius):
                         continue
                     inside += 1
-                    d1 = distance_to_segment(px, py, ax, ay, bx, by)
-                    d2 = distance_to_segment(px, py, bx, ay, ax, by)
-                    if min(d1, d2) <= stroke:
-                        stroke_hits += 1
+                    if inside_glyph(px, py, size):
+                        glyph_hits += 1
             if inside == 0:
                 row += bytes((0, 0, 0, 0))
                 continue
-            blend = stroke_hits / inside
-            red = int(round(BACKGROUND[0] * (1 - blend) + FOREGROUND[0] * blend))
-            green = int(round(BACKGROUND[1] * (1 - blend) + FOREGROUND[1] * blend))
-            blue = int(round(BACKGROUND[2] * (1 - blend) + FOREGROUND[2] * blend))
+            blend = glyph_hits / inside
+            red = int(round(base[0] * (1 - blend) + GLYPH[0] * blend))
+            green = int(round(base[1] * (1 - blend) + GLYPH[1] * blend))
+            blue = int(round(base[2] * (1 - blend) + GLYPH[2] * blend))
             alpha = int(round((inside / samples) * 255))
             row += bytes((blue, green, red, alpha))
         rows.append(row)
