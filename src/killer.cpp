@@ -110,6 +110,15 @@ bool MatchesProtectedEntry(const std::wstring& entry, const std::wstring& proces
     return false;
 }
 
+bool MatchesAnyEntry(const std::vector<std::wstring>& entries, const std::wstring& processName,
+                     const std::wstring& processPath, DWORD pid) {
+    for (const std::wstring& entry : entries) {
+        if (MatchesProtectedEntry(entry, processName, processPath, pid))
+            return true;
+    }
+    return false;
+}
+
 // Breadth-first walk of the process snapshot, children before grandchildren.
 std::vector<DWORD> Descendants(DWORD root) {
     std::vector<std::pair<DWORD, DWORD>> parentChild;
@@ -168,6 +177,9 @@ bool Launch(const std::wstring& path, const std::wstring& commandLine, const std
         if (created) {
             CloseHandle(info.hThread);
             CloseHandle(info.hProcess);
+            // The new window would otherwise open behind the one that has focus;
+            // lending it our foreground right is the only way to help from here.
+            AllowSetForegroundWindow(info.dwProcessId);
             *errorCode = ERROR_SUCCESS;
             return true;
         }
@@ -242,7 +254,8 @@ bool RelaunchProcess(const KilledProcess& target, DWORD* errorCode) {
     return launched;
 }
 
-KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps, bool reopenAfterKill) {
+KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
+                                 const std::vector<std::wstring>& noReopenApps, bool reopenAfterKill) {
     KillOutcome outcome;
 
     const HWND target = GetForegroundWindow();
@@ -321,7 +334,17 @@ KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
     outcome.message = L"Terminated " + outcome.name + L" (PID " + std::to_wstring(pid) + L").";
     outcome.target = killed;
 
-    if (reopenAfterKill) {
+    // The never-reopen list only explains anything when the automatic reopen was
+    // on; with it switched off nothing would have started the app anyway, so the
+    // message must not blame the list. The target stays captured either way, so
+    // the tray's explicit "Reopen last killed" can still undo the kill - that one
+    // is a deliberate choice, not the setting at work.
+    const bool reopenSkipped =
+        reopenAfterKill && MatchesAnyEntry(noReopenApps, outcome.name, processPath, pid);
+
+    if (reopenSkipped) {
+        outcome.message += L" Left closed - " + outcome.name + L" is on the never-reopen list.";
+    } else if (reopenAfterKill) {
         DWORD reopenError = ERROR_FILE_NOT_FOUND;
         if (RelaunchProcess(killed, &reopenError)) {
             outcome.reopened = true;

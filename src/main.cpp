@@ -176,7 +176,8 @@ void RestartElevated() {
 }
 
 void HandleKill() {
-    const KillOutcome outcome = KillForegroundWindow(g_settings.protectedApps, g_settings.reopenAfterKill);
+    const KillOutcome outcome =
+        KillForegroundWindow(g_settings.protectedApps, g_settings.noReopenApps, g_settings.reopenAfterKill);
     // Logged with the kill so a reopen that quietly fell back to the exe can be
     // told apart from one where nothing was captured; RelaunchProcess logs what
     // it actually started.

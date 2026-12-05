@@ -30,8 +30,10 @@ struct KillOutcome {
 bool RelaunchProcess(const KilledProcess& target, DWORD* errorCode);
 
 // Resolves the foreground window, applies every safety guard, then terminates
-// the owning process and its children. With reopenAfterKill the terminated
-// executable is started again with the command line and working directory it
-// had, or with no arguments when those cannot be read. Either way the captured
-// target is returned so it can be started again later.
-KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps, bool reopenAfterKill);
+// the owning process and its children. With reopenAfterKill, and unless the app
+// matches noReopenApps, the terminated executable is started again with the
+// command line and working directory it had, or with no arguments when those
+// cannot be read. Either way the captured target is returned so the tray can
+// start it again later.
+KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
+                                 const std::vector<std::wstring>& noReopenApps, bool reopenAfterKill);
