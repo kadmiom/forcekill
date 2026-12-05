@@ -48,8 +48,15 @@ them.
   so a browser, editor or terminal opened on a folder, file or profile comes
   back the same way. When those cannot be read - a process running as another
   user or at a higher integrity level, for instance - it falls back to starting
-  the exe with no arguments in its own folder. Useful for an app you want
-  restarted rather than left closed.
+  the exe with no arguments in its own folder. The app is also handed the
+  foreground right to raise its own window, so it does not come back behind
+  whatever is already on screen. Useful for an app you want restarted rather
+  than left closed.
+- **Never reopen these apps**: a second list in Settings for apps the automatic
+  reopen should leave closed - a game that should start fresh, or a browser you
+  would rather bring back by hand. The tray's **Reopen last killed** still
+  starts one of them, because that is a deliberate choice rather than the
+  setting at work.
 - **Reopen last killed** in the tray menu: starts the last terminated app again
   from the command line and working directory it had, as an undo for a kill you
   did not mean or one made while reopening was switched off. It is greyed out
