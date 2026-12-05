@@ -21,9 +21,12 @@ constexpr int kIdShift = 2004;
 constexpr int kIdWin = 2005;
 constexpr int kIdProtected = 2006;
 constexpr int kIdReopen = 2007;
+constexpr int kIdNoReopen = 2008;
 
-constexpr int kClientWidth = 470;
-constexpr int kClientHeight = 432;
+// Everything below is laid out for 96 DPI and scaled by the system DPI, so the
+// window keeps its proportions on a 150% display instead of closing up.
+constexpr int kClientWidth = 520;
+constexpr int kClientHeight = 464;
 
 struct State {
     Settings edited;
@@ -36,9 +39,25 @@ struct State {
     HWND shift = nullptr;
     HWND win = nullptr;
     HWND protectedEdit = nullptr;
+    HWND noReopenEdit = nullptr;
     HWND reopen = nullptr;
     HFONT font = nullptr;
+    HFONT boldFont = nullptr;
+    HFONT titleFont = nullptr;
 };
+
+int Dpi() {
+    HDC screen = GetDC(nullptr);
+    if (!screen)
+        return 96;
+    const int dpi = GetDeviceCaps(screen, LOGPIXELSX);
+    ReleaseDC(nullptr, screen);
+    return dpi > 0 ? dpi : 96;
+}
+
+int Px(int value) {
+    return MulDiv(value, Dpi(), 96);
+}
 
 void AttachState(HWND hwnd, LPARAM createParam) {
     const CREATESTRUCTW* create = reinterpret_cast<const CREATESTRUCTW*>(createParam);
@@ -59,18 +78,29 @@ HWND AddControl(HWND parent, const State* state, const wchar_t* className, const
 }
 
 void AddLabel(HWND parent, const State* state, const std::wstring& text, int x, int y, int width) {
-    AddControl(parent, state, L"STATIC", text, WS_CHILD | WS_VISIBLE, 0, 0, x, y, width, 18);
+    AddControl(parent, state, L"STATIC", text, WS_CHILD | WS_VISIBLE, 0, 0, x, y, width, Px(18));
+}
+
+void AddHeading(HWND parent, const State* state, const std::wstring& text, int x, int y, int width) {
+    HWND heading = AddControl(parent, state, L"STATIC", text, WS_CHILD | WS_VISIBLE, 0, 0, x, y, width, Px(20));
+    if (state->boldFont)
+        SendMessageW(heading, WM_SETFONT, reinterpret_cast<WPARAM>(state->boldFont), TRUE);
+}
+
+void AddSeparator(HWND parent, const State* state, int x, int y, int width) {
+    AddControl(parent, state, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ, 0, 0, x, y, width, Px(2));
 }
 
 HWND AddCheckbox(HWND parent, const State* state, int id, const std::wstring& text, int x, int y, int width) {
     return AddControl(parent, state, L"BUTTON", text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, id, x, y,
-                      width, 22);
+                      width, Px(22));
 }
 
-void AddButton(HWND parent, const State* state, int id, const std::wstring& text, int x, int width, bool isDefault) {
-    AddControl(parent, state, L"BUTTON", text,
-               WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | (isDefault ? BS_DEFPUSHBUTTON : 0), 0, id, x, 390,
-               width, 28);
+HWND AddButton(HWND parent, const State* state, int id, const std::wstring& text, int x, int y, int width,
+               bool isDefault) {
+    return AddControl(parent, state, L"BUTTON", text,
+                      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | (isDefault ? BS_DEFPUSHBUTTON : 0), 0, id, x,
+                      y, width, Px(28));
 }
 
 void SyncCheckboxes(const State* state) {
@@ -102,7 +132,7 @@ void PaintHotkeyBox(State* state, HWND hwnd) {
 
     HGDIOBJ previous = SelectObject(dc, state->font);
     RECT text = client;
-    text.left += 7;
+    text.left += Px(8);
     DrawTextW(dc, hotkey::Describe(state->edited).c_str(), -1, &text,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
     SelectObject(dc, previous);
@@ -182,25 +212,46 @@ bool ContainsIgnoreCase(const std::vector<std::wstring>& values, const std::wstr
     return false;
 }
 
-void CollectProtectedApps(State* state) {
-    state->edited.protectedApps.clear();
-    for (const std::wstring& line : text::Split(ReadControlText(state->protectedEdit), L'\n')) {
+// Reads a one-entry-per-line box into the list, dropping blanks, comments and
+// duplicates so the config does not grow copies of the same entry.
+void CollectList(HWND control, std::vector<std::wstring>* values) {
+    values->clear();
+    for (const std::wstring& line : text::Split(ReadControlText(control), L'\n')) {
         const std::wstring entry = text::Trim(line);
         if (entry.empty() || entry[0] == L'#')
             continue;
-        if (!ContainsIgnoreCase(state->edited.protectedApps, entry))
-            state->edited.protectedApps.push_back(entry);
+        if (!ContainsIgnoreCase(*values, entry))
+            values->push_back(entry);
     }
 }
 
 void Finish(State* state, HWND hwnd, bool accepted) {
     if (accepted) {
         ReadCheckboxes(state);
-        CollectProtectedApps(state);
+        CollectList(state->protectedEdit, &state->edited.protectedApps);
+        CollectList(state->noReopenEdit, &state->edited.noReopenApps);
     }
     state->accepted = accepted;
     state->closed = true;
     DestroyWindow(hwnd);
+}
+
+// Derived fonts are created rather than borrowed, so a non-null handle is the
+// only ownership flag they need: DeriveFont returns null when it cannot make one.
+void ReleaseDerivedFont(HFONT* font) {
+    if (*font)
+        DeleteObject(*font);
+    *font = nullptr;
+}
+
+void ReleaseFonts(State* state) {
+    ReleaseDerivedFont(&state->titleFont);
+    ReleaseDerivedFont(&state->boldFont);
+    // The base font is the system message font unless we had to create it.
+    if (state->fontOwned)
+        DeleteObject(state->font);
+    state->font = nullptr;
+    state->fontOwned = false;
 }
 
 LRESULT CALLBACK DialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -240,10 +291,7 @@ LRESULT CALLBACK DialogProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             Finish(state, hwnd, false);
             return 0;
         case WM_DESTROY:
-            if (state->fontOwned)
-                DeleteObject(state->font);
-            state->font = nullptr;
-            state->fontOwned = false;
+            ReleaseFonts(state);
             state->closed = true;
             return 0;
         default:
@@ -289,6 +337,18 @@ HFONT CreateUiFont(bool* owned) {
     return static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
 }
 
+// A copy of the message font at another size and weight, used for the headings;
+// null when it cannot be derived, in which case the caller keeps the base font.
+HFONT DeriveFont(HFONT base, double sizeFactor, int weight) {
+    LOGFONTW info{};
+    if (!base || !GetObjectW(base, sizeof(info), &info))
+        return nullptr;
+
+    info.lfHeight = static_cast<LONG>(info.lfHeight * sizeFactor);
+    info.lfWeight = weight;
+    return CreateFontIndirectW(&info);
+}
+
 void CenterOnOwner(HWND window, HWND owner) {
     RECT area{};
     if (!(owner && IsWindowVisible(owner) && GetWindowRect(owner, &area)) &&
@@ -303,31 +363,50 @@ void CenterOnOwner(HWND window, HWND owner) {
 }
 
 void BuildControls(HWND window, State* state) {
-    AddLabel(window, state, L"Hotkey", 16, 16, 200);
+    const int left = Px(20);
+    const int wide = Px(480);
+
+    HWND title = AddControl(window, state, L"STATIC", L"ForceKill", WS_CHILD | WS_VISIBLE, 0, 0, left, Px(12), wide,
+                            Px(30));
+    if (state->titleFont)
+        SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(state->titleFont), TRUE);
+    AddLabel(window, state, L"One hotkey kills the window in front of you, even when it is hung.", left, Px(44), wide);
+    AddSeparator(window, state, left, Px(70), wide);
+
+    AddHeading(window, state, L"Hotkey", left, Px(78), wide);
     state->hotkeyBox = AddControl(window, state, kHotkeyBoxClass, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                                  WS_EX_CLIENTEDGE, 0, 16, 38, 200, 26, state);
+                                  WS_EX_CLIENTEDGE, 0, left, Px(100), Px(220), Px(28), state);
 
-    state->ctrl = AddCheckbox(window, state, kIdCtrl, L"Ctrl", 16, 74, 64);
-    state->alt = AddCheckbox(window, state, kIdAlt, L"Alt", 86, 74, 60);
-    state->shift = AddCheckbox(window, state, kIdShift, L"Shift", 152, 74, 64);
-    state->win = AddCheckbox(window, state, kIdWin, L"Win", 224, 74, 60);
+    state->ctrl = AddCheckbox(window, state, kIdCtrl, L"Ctrl", left, Px(132), Px(64));
+    state->alt = AddCheckbox(window, state, kIdAlt, L"Alt", left + Px(68), Px(132), Px(60));
+    state->shift = AddCheckbox(window, state, kIdShift, L"Shift", left + Px(132), Px(132), Px(64));
+    state->win = AddCheckbox(window, state, kIdWin, L"Win", left + Px(200), Px(132), Px(60));
 
-    AddLabel(window, state, L"Click the box above, then press the key combination you want.", 16, 104, 438);
+    AddLabel(window, state, L"Click the box, then press the combination you want to use.", left, Px(158), wide);
+    AddSeparator(window, state, left, Px(186), wide);
 
-    AddLabel(window, state, L"Never kill these apps (one exe name or full path per line):", 16, 132, 438);
+    AddHeading(window, state, L"Never kill these apps", left, Px(194), wide);
     state->protectedEdit = AddControl(window, state, L"EDIT",
                                       text::Join(state->edited.protectedApps, L"\r\n"),
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_LEFT | ES_MULTILINE |
                                           ES_AUTOVSCROLL | ES_WANTRETURN,
-                                      WS_EX_CLIENTEDGE, kIdProtected, 16, 154, 438, 158);
+                                      WS_EX_CLIENTEDGE, kIdProtected, left, Px(216), wide, Px(68));
 
-    state->reopen = AddCheckbox(window, state, kIdReopen, L"Start the app again right after killing it", 16, 320, 438);
+    AddHeading(window, state, L"Never reopen these apps", left, Px(290), wide);
+    state->noReopenEdit =
+        AddControl(window, state, L"EDIT", text::Join(state->edited.noReopenApps, L"\r\n"),
+                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL |
+                       ES_WANTRETURN,
+                   WS_EX_CLIENTEDGE, kIdNoReopen, left, Px(312), wide, Px(62));
+
+    state->reopen = AddCheckbox(window, state, kIdReopen, L"Start the app again right after killing it", left,
+                                Px(380), wide);
     SyncCheckboxes(state);
 
-    AddLabel(window, state, L"System and critical Windows processes are always protected.", 16, 350, 438);
+    AddLabel(window, state, L"One exe name or full path per line.", left, Px(406), wide);
 
-    AddButton(window, state, IDOK, L"OK", 270, 88, true);
-    AddButton(window, state, IDCANCEL, L"Cancel", 366, 88, false);
+    AddButton(window, state, IDOK, L"OK", Px(316), Px(430), Px(88), true);
+    AddButton(window, state, IDCANCEL, L"Cancel", Px(412), Px(430), Px(88), false);
 }
 
 }  // namespace
@@ -339,17 +418,18 @@ bool Show(HWND owner, Settings& value) {
     State state;
     state.edited = value;
     state.font = CreateUiFont(&state.fontOwned);
+    state.boldFont = DeriveFont(state.font, 1.0, FW_SEMIBOLD);
+    state.titleFont = DeriveFont(state.font, 1.75, FW_SEMIBOLD);
 
     const DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU;
-    RECT frame{0, 0, kClientWidth, kClientHeight};
+    RECT frame{0, 0, Px(kClientWidth), Px(kClientHeight)};
     AdjustWindowRectEx(&frame, style, FALSE, 0);
 
     const HWND window = CreateWindowExW(0, kDialogClass, L"ForceKill settings", style, CW_USEDEFAULT, CW_USEDEFAULT,
                                         frame.right - frame.left, frame.bottom - frame.top, owner, nullptr,
                                         GetModuleHandleW(nullptr), &state);
     if (!window) {
-        if (state.fontOwned)
-            DeleteObject(state.font);
+        ReleaseFonts(&state);
         return false;
     }
 
@@ -370,6 +450,12 @@ bool Show(HWND owner, Settings& value) {
             DispatchMessageW(&message);
         }
     }
+
+    // A WM_QUIT (or a message-handling error) can end the loop with the window
+    // still open, and then WM_DESTROY - the only place the fonts are freed -
+    // never ran. Destroying it here closes that path too.
+    if (IsWindow(window))
+        DestroyWindow(window);
 
     if (owner)
         EnableWindow(owner, TRUE);
