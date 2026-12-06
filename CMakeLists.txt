@@ -19,6 +19,8 @@ add_executable(ForceKill WIN32
     src/hotkey.cpp
     src/killer.cpp
     src/log.cpp
+    src/process_info.cpp
+    src/self_test.cpp
     src/settings.cpp
     src/settings_ui.cpp
     src/tray.cpp

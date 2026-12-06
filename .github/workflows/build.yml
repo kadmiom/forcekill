@@ -37,6 +37,29 @@ jobs:
       - name: Build
         run: cmake --build build --config Release
 
+      # Compiling proves nothing about whether the reopen capture works: a
+      # command line or working directory that reads back empty falls back to the
+      # plain exe start without any error. This starts a child with known
+      # arguments in a known folder and reads both back through process_info.
+      - name: Self-test the reopen capture
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build\Release\ForceKill.exe'
+          $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru
+          # Bounded, so a self-test that never returns fails the job instead of
+          # sitting in it until the timeout.
+          if (-not $test.WaitForExit(60000)) {
+            $test.Kill()
+            throw 'ForceKill self-test did not finish within 60 seconds'
+          }
+          $log = Join-Path $env:LOCALAPPDATA 'ForceKill\forcekill.log'
+          if (Test-Path $log) {
+            Get-Content $log | Select-String -Pattern 'Self-test' | ForEach-Object { $_.Line }
+          }
+          if ($test.ExitCode -ne 0) {
+            throw "ForceKill self-test failed with exit code $($test.ExitCode)"
+          }
+
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
