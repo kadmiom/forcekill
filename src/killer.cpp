@@ -230,6 +230,27 @@ bool TerminatePid(DWORD pid, DWORD* errorCode) {
 
 }  // namespace
 
+std::wstring RefusalReason(DWORD pid, const std::wstring& processName, const std::wstring& processPath,
+                           const std::vector<std::wstring>& protectedApps) {
+    if (pid == 0 || pid == 4)
+        return L"Refusing to touch a Windows kernel process.";
+    // Ourselves by pid, which is what actually protects ForceKill. The list is a
+    // list of apps to leave alone, not a place to name ourselves: matching it
+    // against a constant here meant that protecting forcekill.exe stopped every
+    // kill instead of only this one.
+    if (pid == GetCurrentProcessId())
+        return L"ForceKill does not terminate itself.";
+    if (!processName.empty() && IsAlwaysProtected(processName))
+        return processName + L" is a Windows system process - nothing was killed.";
+    if (IsCriticalProcess(pid))
+        return processName + L" is marked critical by Windows - nothing was killed.";
+    for (const std::wstring& entry : protectedApps) {
+        if (MatchesProtectedEntry(entry, processName, processPath, pid))
+            return processName + L" is on your protected list - nothing was killed.";
+    }
+    return std::wstring();
+}
+
 bool RelaunchProcess(const KilledProcess& target, DWORD* errorCode) {
     if (target.path.empty()) {
         *errorCode = ERROR_FILE_NOT_FOUND;
@@ -276,31 +297,10 @@ KillOutcome KillForegroundWindow(const std::vector<std::wstring>& protectedApps,
     const bool havePath = pid > 0 && QueryImagePath(pid, &processPath);
     outcome.name = havePath ? BaseName(processPath) : (L"PID " + std::to_wstring(pid));
 
-    if (pid == 0 || pid == 4) {
-        outcome.message = L"Refusing to touch a Windows kernel process.";
+    const std::wstring refusal = RefusalReason(pid, outcome.name, processPath, protectedApps);
+    if (!refusal.empty()) {
+        outcome.message = refusal;
         return outcome;
-    }
-    if (pid == GetCurrentProcessId()) {
-        outcome.message = L"ForceKill does not terminate itself.";
-        return outcome;
-    }
-    if (havePath && IsAlwaysProtected(outcome.name)) {
-        outcome.message = outcome.name + L" is a Windows system process - nothing was killed.";
-        return outcome;
-    }
-    if (IsCriticalProcess(pid)) {
-        outcome.message = outcome.name + L" is marked critical by Windows - nothing was killed.";
-        return outcome;
-    }
-    for (const std::wstring& entry : protectedApps) {
-        if (MatchesProtectedEntry(entry, outcome.name, processPath, pid)) {
-            outcome.message = outcome.name + L" is on your protected list - nothing was killed.";
-            return outcome;
-        }
-        if (text::ToLower(entry) == L"forcekill.exe") {
-            outcome.message = L"ForceKill does not terminate itself.";
-            return outcome;
-        }
     }
 
     // Read what the app needs to come back the way it was while it is still

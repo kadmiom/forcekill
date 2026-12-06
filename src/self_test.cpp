@@ -4,6 +4,7 @@
 
 #include <string>
 
+#include "killer.h"
 #include "log.h"
 #include "process_info.h"
 #include "text.h"
@@ -57,6 +58,29 @@ std::wstring TempFolder() {
            std::to_wstring(GetCurrentProcessId());
 }
 
+// The guards a kill runs before it touches anything. They take no window, so
+// they can be checked here, and they are where a protected-list entry once
+// stopped every kill: the entry itself was compared against "forcekill.exe"
+// instead of the target being compared against the entry.
+void CheckGuards() {
+    Say(L"the safety guards a kill applies.");
+
+    const std::wstring notepadPath = L"C:\\Windows\\System32\\notepad.exe";
+    const DWORD otherPid = 4242;  // no process of ours; nothing here opens it
+
+    Check(RefusalReason(otherPid, L"notepad.exe", notepadPath, {L"forcekill.exe"}).empty(),
+          L"a forcekill.exe entry in the protected list does not block notepad.exe");
+    Check(RefusalReason(otherPid, L"notepad.exe", notepadPath, {L"ForceKill.exe", L"explorer.exe"}).empty(),
+          L"ForceKill in the protected list does not block another app");
+    Check(!RefusalReason(otherPid, L"notepad.exe", notepadPath, {L"notepad"}).empty(),
+          L"an app named in the protected list is still refused");
+    Check(!RefusalReason(otherPid, L"notepad.exe", notepadPath, {L"  C:\\Windows\\System32\\notepad.exe  "}).empty(),
+          L"a full path in the protected list is still refused");
+    Check(!RefusalReason(GetCurrentProcessId(), L"forcekill.exe", L"", {}).empty(),
+          L"ForceKill still refuses its own pid");
+    Check(!RefusalReason(4, L"System", L"", {}).empty(), L"System (PID 4) is still refused");
+}
+
 std::wstring Shown(const std::wstring& value) {
     return value.empty() ? std::wstring(L"(empty)") : value;
 }
@@ -77,6 +101,7 @@ std::wstring FolderForComparison(const std::wstring& path) {
 
 int RunSelfTest() {
     BorrowConsole();
+    CheckGuards();
     Say(L"reading a child's command line and working directory.");
 
     const std::wstring folder = TempFolder();

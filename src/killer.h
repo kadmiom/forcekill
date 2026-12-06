@@ -22,6 +22,15 @@ struct KillOutcome {
     bool reopened = false;  // already started again by the kill itself
 };
 
+// Why this target may not be killed, or an empty string when every guard passes.
+// The kill path asks this same function, and the self-test checks it directly:
+// the guards are the part of a kill that can be got wrong without any window, so
+// they are kept out of the window lookup. Only the critical-process guard asks
+// Windows anything; the rest is the pid, the name and path, and the list.
+std::wstring RefusalReason(DWORD pid, const std::wstring& processName,
+                           const std::wstring& processPath,
+                           const std::vector<std::wstring>& protectedApps);
+
 // Starts a terminated process again from its captured command line and working
 // directory, so an app opened on a folder, a file or a profile comes back the
 // way it was; both may be empty. The fallback is a plain double-click in the
